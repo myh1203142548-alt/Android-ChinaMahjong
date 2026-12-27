@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Jade back layer -->
+    <path
+        android:fillColor="#1A7A58"
+        android:pathData="M34,26 L74,26 Q80,26 80,32 L80,82 Q80,88 74,88 L34,88 Q28,88 28,82 L28,32 Q28,26 34,26 Z" />
+    <!-- Ivory front tile -->
+    <path
+        android:fillColor="#FBF7EE"
+        android:pathData="M32,20 L72,20 Q78,20 78,26 L78,76 Q78,82 72,82 L32,82 Q26,82 26,76 L26,26 Q26,20 32,20 Z" />
+    <!-- Gold border -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#D9A84E"
+        android:strokeWidth="2.5"
+        android:pathData="M33,24 L71,24 Q74,24 74,27 L74,75 Q74,78 71,78 L33,78 Q30,78 30,75 L30,27 Q30,24 33,24 Z" />
+    <!-- Red Dragon Zhong stylized vertical bar and rectangle -->
+    <path
+        android:fillColor="#C9342B"
+        android:pathData="M49.5,31 L54.5,31 L54.5,71 L49.5,71 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#C9342B"
+        android:strokeWidth="4.2"
+        android:pathData="M39,40 L65,40 L65,57 L39,57 Z" />
+</vector>
