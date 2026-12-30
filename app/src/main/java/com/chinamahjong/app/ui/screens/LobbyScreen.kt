@@ -26,14 +26,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chinamahjong.app.data.SavedGameCodec
+import com.chinamahjong.app.data.SavedGameSnapshot
 import com.chinamahjong.app.model.AppSettings
 import com.chinamahjong.app.model.PlayerProfile
 import com.chinamahjong.app.model.RuleCatalog
@@ -60,8 +69,11 @@ fun LobbyScreen(
     selectedRegion: String,
     profile: PlayerProfile,
     settings: AppSettings,
+    savedGame: SavedGameSnapshot? = null,
     onSelectRegion: (String) -> Unit,
     onStartGame: (RuleSetId) -> Unit,
+    onResumeSavedGame: () -> Unit = {},
+    onAbandonSavedGame: () -> Unit = {},
     onOpenRules: (RuleSetId) -> Unit,
     onOpenLanLobby: () -> Unit,
     onOpenStats: () -> Unit,
@@ -211,6 +223,15 @@ fun LobbyScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        if (savedGame != null) {
+            SavedGameBanner(
+                savedGame = savedGame,
+                onResume = onResumeSavedGame,
+                onAbandon = onAbandonSavedGame
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
         // Regional Rulesets Grid
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 270.dp),
@@ -224,11 +245,150 @@ fun LobbyScreen(
                 RuleSetCard(
                     info = info,
                     stats = stats,
+                    hasSavedMatch = savedGame?.state?.ruleSetId == info.id,
                     onStart = { onStartGame(info.id) },
                     onOpenRules = { onOpenRules(info.id) }
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SavedGameBanner(
+    savedGame: SavedGameSnapshot,
+    onResume: () -> Unit,
+    onAbandon: () -> Unit
+) {
+    val state = savedGame.state
+    val ruleInfo = RuleCatalog.get(state.ruleSetId)
+    val savedTime = SavedGameCodec.formatSavedTime(savedGame.savedAtMs)
+    val detailParts = buildList {
+        add("余 ${state.remainingWallCount} 张")
+        add(SavedGameCodec.phaseDisplayLabel(state))
+        if (savedTime.isNotEmpty()) add(savedTime)
+    }.joinToString(" · ")
+
+    var showAbandonConfirm by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(Color(0xFF2F210A), Color(0xFF143C30))
+                )
+            )
+            .border(1.2.dp, MahjongColors.ImperialGold, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(MahjongColors.CinnabarRed)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "残局",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "${ruleInfo.chineseName} · 第${state.roundNumber}局",
+                color = MahjongColors.ImperialGold,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = detailParts,
+                color = MahjongColors.TextMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = { showAbandonConfirm = true },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(30.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MahjongColors.CardBorder)
+            ) {
+                Text("放弃", color = MahjongColors.TextMuted, fontSize = 11.sp)
+            }
+            Button(
+                onClick = onResume,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(30.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MahjongColors.ImperialGold,
+                    contentColor = Color(0xFF231604)
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Text("继续残局", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+
+    if (showAbandonConfirm) {
+        AlertDialog(
+            onDismissRequest = { showAbandonConfirm = false },
+            containerColor = MahjongColors.CardDark,
+            titleContentColor = MahjongColors.ImperialGold,
+            textContentColor = MahjongColors.TextPrimary,
+            title = { Text("确定放弃当前残局？", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "放弃后将清除「${ruleInfo.chineseName} · 第${state.roundNumber}局」的进度（不影响历史战绩与银两）。",
+                    fontSize = 13.sp,
+                    color = MahjongColors.TextMuted
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showAbandonConfirm = false }) {
+                    Text("取消", color = MahjongColors.TextPrimary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAbandonConfirm = false
+                        onAbandon()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MahjongColors.CrimsonButton,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("确认放弃", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }
 
@@ -263,6 +423,7 @@ private fun HeaderIconButton(
 private fun RuleSetCard(
     info: RuleSetInfo,
     stats: RuleStats,
+    hasSavedMatch: Boolean = false,
     onStart: () -> Unit,
     onOpenRules: () -> Unit
 ) {
@@ -309,11 +470,32 @@ private fun RuleSetCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = "底分 ${info.baseScoreDefault}",
-                    color = MahjongColors.TextMuted,
-                    fontSize = 10.sp
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (hasSavedMatch) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(MahjongColors.ImperialGoldSoft)
+                                .border(1.dp, MahjongColors.ImperialGold, RoundedCornerShape(5.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "残局中",
+                                color = MahjongColors.ImperialGold,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        text = "底分 ${info.baseScoreDefault}",
+                        color = MahjongColors.TextMuted,
+                        fontSize = 10.sp
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))

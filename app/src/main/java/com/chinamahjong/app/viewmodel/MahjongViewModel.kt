@@ -9,6 +9,8 @@ import com.chinamahjong.app.data.BackupParseResult
 import com.chinamahjong.app.data.BackupPayload
 import com.chinamahjong.app.data.LocalStorage
 import com.chinamahjong.app.data.RestoreMode
+import com.chinamahjong.app.data.SavedGameCodec
+import com.chinamahjong.app.data.SavedGameSnapshot
 import com.chinamahjong.app.engine.ChangshaOpeningChecker
 import com.chinamahjong.app.engine.FanEvaluator
 import com.chinamahjong.app.engine.GameEngine
@@ -85,7 +87,9 @@ data class MahjongUiState(
     val humanCurrentWaits: List<TingTileInfo> = emptyList(),
     val humanDiscardToTing: Map<TileType, List<TingTileInfo>> = emptyMap(),
     val dongbeiStatus: DongbeiConditionStatus? = null,
-    val lanState: LanUiState = LanUiState()
+    val lanState: LanUiState = LanUiState(),
+    val savedGame: SavedGameSnapshot? = null,
+    val pendingNewGameRuleId: RuleSetId? = null
 )
 
 class MahjongViewModel(application: Application) : AndroidViewModel(application) {
@@ -96,7 +100,8 @@ class MahjongViewModel(application: Application) : AndroidViewModel(application)
     private val _uiState = MutableStateFlow(
         MahjongUiState(
             profile = storage.loadProfile(),
-            settings = storage.loadSettings()
+            settings = storage.loadSettings(),
+            savedGame = storage.loadSavedGame()
         )
     )
     val uiState: StateFlow<MahjongUiState> = _uiState.asStateFlow()
@@ -774,6 +779,7 @@ class MahjongViewModel(application: Application) : AndroidViewModel(application)
             leaveLanRoom(navigateHome = true)
             return
         }
+        persistSinglePlayerState(_uiState.value.tableState)
         lanDiscovery.stopClientScan()
         loopJob?.cancel()
         tingJob?.cancel()
@@ -829,6 +835,103 @@ class MahjongViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(profile = PlayerProfile()) }
     }
 
+    private fun persistSinglePlayerState(state: GameTableState?) {
+        if (_uiState.value.lanState.role != LanRole.NONE) return
+        if (state == null) return
+        if (state.phase == GamePhase.ROUND_OVER) {
+            clearSavedGameInternal()
+            return
+        }
+        if (SavedGameCodec.isResumable(state)) {
+            val snap = SavedGameSnapshot(savedAtMs = System.currentTimeMillis(), state = state)
+            storage.saveSavedGame(snap)
+            _uiState.update { it.copy(savedGame = snap) }
+        }
+    }
+
+    private fun clearSavedGameInternal() {
+        storage.clearSavedGame()
+        _uiState.update { it.copy(savedGame = null) }
+    }
+
+    fun persistInProgressGameNow() {
+        val s = _uiState.value
+        if (s.lanState.role == LanRole.NONE && s.destination == AppDestination.TABLE) {
+            persistSinglePlayerState(s.tableState)
+        }
+    }
+
+    fun requestStartNewGame(ruleSetId: RuleSetId) {
+        if (_uiState.value.savedGame != null) {
+            _uiState.update {
+                it.copy(
+                    rulesModalRuleId = null,
+                    pendingNewGameRuleId = ruleSetId
+                )
+            }
+        } else {
+            startNewGame(ruleSetId)
+        }
+    }
+
+    fun dismissNewGameConfirm() {
+        _uiState.update { it.copy(pendingNewGameRuleId = null) }
+    }
+
+    fun confirmOverwriteAndStartNewGame() {
+        val ruleId = _uiState.value.pendingNewGameRuleId ?: return
+        _uiState.update { it.copy(pendingNewGameRuleId = null) }
+        startNewGame(ruleId)
+    }
+
+    fun abandonSavedGame() {
+        clearSavedGameInternal()
+        _uiState.update { it.copy(pendingNewGameRuleId = null) }
+    }
+
+    fun resumeSavedGame() {
+        val saved = _uiState.value.savedGame ?: storage.loadSavedGame() ?: return
+        loopJob?.cancel()
+        tingJob?.cancel()
+        spotlightJob?.cancel()
+        lanDiscovery.stopClientScan()
+        settledRoundId = null
+
+        _uiState.update {
+            it.copy(
+                destination = AppDestination.TABLE,
+                tableState = saved.state,
+                selectedTileId = null,
+                swapPickedIds = emptySet(),
+                knockArmActive = false,
+                pendingChiOption = null,
+                pendingKongOption = null,
+                actionBanners = emptyList(),
+                discardSpotlight = null,
+                humanCurrentWaits = emptyList(),
+                humanDiscardToTing = emptyMap(),
+                rulesModalRuleId = null,
+                pendingNewGameRuleId = null,
+                savedGame = saved,
+                lanState = it.lanState.copy(role = LanRole.NONE, localSeat = Seat.SOUTH, isScanning = false, errorMessage = null)
+            )
+        }
+        val st = saved.state
+        if ((st.phase == GamePhase.CLAIM_WINDOW || st.phase == GamePhase.ROB_KONG_WINDOW) &&
+            st.pendingDiscard != null &&
+            Seat.SOUTH in st.claimOptionsBySeat &&
+            Seat.SOUTH !in st.claimResponses
+        ) {
+            pushDiscardSpotlight(
+                seat = st.pendingDiscard.fromSeat,
+                tile = st.pendingDiscard.tile,
+                holdForClaim = true,
+                fastForward = false
+            )
+        }
+        onTableStateChanged(st)
+    }
+
     fun startNewGame(ruleSetId: RuleSetId) {
         loopJob?.cancel()
         tingJob?.cancel()
@@ -867,7 +970,9 @@ class MahjongViewModel(application: Application) : AndroidViewModel(application)
                 actionBanners = emptyList(),
                 discardSpotlight = null,
                 humanCurrentWaits = emptyList(),
-                humanDiscardToTing = emptyMap()
+                humanDiscardToTing = emptyMap(),
+                rulesModalRuleId = null,
+                pendingNewGameRuleId = null
             )
         }
         announceOpeningSpecials(state)
@@ -1222,12 +1327,18 @@ class MahjongViewModel(application: Application) : AndroidViewModel(application)
         recomputeHumanTingHints(state)
 
         if (state.phase == GamePhase.ROUND_OVER) {
+            if (_uiState.value.lanState.role == LanRole.NONE) {
+                clearSavedGameInternal()
+            }
             clearDiscardSpotlight()
             handleRoundOver(state)
             return
         }
 
         if (_uiState.value.lanState.role == LanRole.CLIENT) return
+        if (_uiState.value.lanState.role == LanRole.NONE) {
+            persistSinglePlayerState(state)
+        }
 
         loopJob?.cancel()
         loopJob = viewModelScope.launch {

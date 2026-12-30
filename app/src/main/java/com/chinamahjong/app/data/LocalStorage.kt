@@ -155,8 +155,23 @@ class LocalStorage(context: Context) {
         saveProfile(empty)
     }
 
+    fun loadSavedGame(): SavedGameSnapshot? {
+        val raw = prefs.getString(KEY_SAVED_GAME, null) ?: return null
+        return SavedGameCodec.decode(raw)
+    }
+
+    fun saveSavedGame(snapshot: SavedGameSnapshot) {
+        val encoded = SavedGameCodec.encode(snapshot) ?: return
+        prefs.edit().putString(KEY_SAVED_GAME, encoded).apply()
+    }
+
+    fun clearSavedGame() {
+        prefs.edit().remove(KEY_SAVED_GAME).apply()
+    }
+
     companion object {
         private const val KEY_SETTINGS = "settings_json"
         private const val KEY_PROFILE = "profile_json"
+        private const val KEY_SAVED_GAME = "saved_game_json"
     }
 }

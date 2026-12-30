@@ -2,24 +2,53 @@ package com.chinamahjong.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chinamahjong.app.model.ActionOption
 import com.chinamahjong.app.model.ActionType
+import com.chinamahjong.app.model.RuleCatalog
 import com.chinamahjong.app.ui.components.RulesModal
 import com.chinamahjong.app.ui.screens.BackupRestoreDialog
 import com.chinamahjong.app.ui.screens.GameTableScreen
@@ -44,6 +73,23 @@ class MainActivity : ComponentActivity() {
             ChinaMahjongTheme {
                 val vm: MahjongViewModel = viewModel()
                 val uiState by vm.uiState.collectAsState()
+                val lifecycleOwner = LocalLifecycleOwner.current
+
+                BackHandler(enabled = uiState.destination != AppDestination.LOBBY) {
+                    vm.backToLobby()
+                }
+
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP) {
+                            vm.persistInProgressGameNow()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
 
                 val exportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")
@@ -106,8 +152,11 @@ class MainActivity : ComponentActivity() {
                                 selectedRegion = uiState.selectedRegion,
                                 profile = uiState.profile,
                                 settings = uiState.settings,
+                                savedGame = uiState.savedGame,
                                 onSelectRegion = vm::selectRegionFilter,
-                                onStartGame = vm::startNewGame,
+                                onStartGame = vm::requestStartNewGame,
+                                onResumeSavedGame = vm::resumeSavedGame,
+                                onAbandonSavedGame = vm::abandonSavedGame,
                                 onOpenRules = vm::openRulesModal,
                                 onOpenLanLobby = vm::openLanLobby,
                                 onOpenStats = vm::openStats,
@@ -164,9 +213,68 @@ class MainActivity : ComponentActivity() {
                             ruleSetId = ruleId,
                             onDismiss = vm::closeRulesModal,
                             onStartPlay = if (uiState.destination == AppDestination.LOBBY) {
-                                { vm.startNewGame(ruleId) }
+                                { vm.requestStartNewGame(ruleId) }
                             } else null
                         )
+                    }
+
+                    val pendingRuleId = uiState.pendingNewGameRuleId
+                    val currentSaved = uiState.savedGame
+                    if (pendingRuleId != null && currentSaved != null) {
+                        val targetName = RuleCatalog.get(pendingRuleId).chineseName
+                        val savedName = RuleCatalog.get(currentSaved.state.ruleSetId).chineseName
+                        Dialog(onDismissRequest = vm::dismissNewGameConfirm) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MahjongColors.CardDark,
+                                modifier = Modifier
+                                    .widthIn(min = 380.dp, max = 460.dp)
+                                    .border(1.2.dp, MahjongColors.ImperialGold, RoundedCornerShape(18.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                                ) {
+                                    Text(
+                                        text = "存在未完成的残局",
+                                        color = MahjongColors.ImperialGold,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = "当前有未完成的「$savedName」（第${currentSaved.state.roundNumber}局，余 ${currentSaved.state.remainingWallCount} 张）。新开「$targetName」将覆盖该残局进度，是否继续？",
+                                        color = MahjongColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        lineHeight = 20.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TextButton(onClick = vm::dismissNewGameConfirm) {
+                                            Text("取消", color = MahjongColors.TextMuted, fontSize = 13.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = vm::resumeSavedGame,
+                                            border = BorderStroke(1.dp, MahjongColors.ImperialGold)
+                                        ) {
+                                            Text("继续残局", color = MahjongColors.ImperialGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Button(
+                                            onClick = vm::confirmOverwriteAndStartNewGame,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MahjongColors.ImperialGold,
+                                                contentColor = Color(0xFF231604)
+                                            )
+                                        ) {
+                                            Text("新开牌局", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if (uiState.showSettingsDialog) {

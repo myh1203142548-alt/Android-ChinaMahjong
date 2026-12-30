@@ -513,7 +513,11 @@ object LanProtocol {
         return out
     }
 
-    private fun stateToMap(s: GameTableState): Map<String, Any?> = linkedMapOf(
+    internal fun stringifyJson(value: Any?): String = LanJson.stringify(value)
+
+    internal fun parseJson(input: String): Any? = LanJson.parse(input)
+
+    internal fun stateToMap(s: GameTableState): Map<String, Any?> = linkedMapOf(
         "rule" to s.ruleSetId.name,
         "ph" to s.phase.name,
         "rn" to s.roundNumber,
@@ -537,6 +541,7 @@ object LanProtocol {
             )
         },
         "cl" to s.claimOptionsBySeat.entries.associate { it.key.name to it.value.map(::actionToMap) },
+        "cr" to s.claimResponses.entries.associate { it.key.name to actionToMap(it.value) },
         "so" to s.selfOptions.map(::actionToMap),
         "lds" to s.lastDiscardSeat?.name,
         "ldt" to s.lastDiscardTileId,
@@ -549,7 +554,7 @@ object LanProtocol {
     )
 
     @Suppress("UNCHECKED_CAST")
-    private fun mapToState(m: Map<String, Any?>): GameTableState? {
+    internal fun mapToState(m: Map<String, Any?>): GameTableState? {
         val rule = enumOrNull<RuleSetId>(m["rule"]) ?: return null
         val phase = enumOrNull<GamePhase>(m["ph"]) ?: return null
         val playersMap = LinkedHashMap<Seat, PlayerState>()
@@ -565,6 +570,15 @@ object LanProtocol {
             for ((k, v) in rawClaims) {
                 val seat = enumOrNull<Seat>(k) ?: continue
                 claims[seat] = (v as? List<Any?>).orEmpty().mapNotNull { (it as? Map<String, Any?>)?.let(::mapToAction) }
+            }
+        }
+        val claimResponses = LinkedHashMap<Seat, ActionOption>()
+        val rawResponses = m["cr"] as? Map<String, Any?>
+        if (rawResponses != null) {
+            for ((k, v) in rawResponses) {
+                val seat = enumOrNull<Seat>(k) ?: continue
+                val opt = (v as? Map<String, Any?>)?.let(::mapToAction) ?: continue
+                claimResponses[seat] = opt
             }
         }
         val pendingDiscard = (m["pd"] as? Map<String, Any?>)?.let { pm ->
@@ -594,7 +608,7 @@ object LanProtocol {
             swapDirectionOffset = (m["sdo"] as? Number)?.toInt() ?: 1,
             pendingDiscard = pendingDiscard,
             claimOptionsBySeat = claims,
-            claimResponses = emptyMap(),
+            claimResponses = claimResponses,
             selfOptions = (m["so"] as? List<Any?>).orEmpty().mapNotNull { (it as? Map<String, Any?>)?.let(::mapToAction) },
             lastDiscardSeat = enumOrNull<Seat>(m["lds"]),
             lastDiscardTileId = (m["ldt"] as? Number)?.toInt(),
